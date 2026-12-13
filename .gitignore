@@ -9,3 +9,4 @@ artifacts/
 .venv/
 _history/
 site/
+data/synthetic_backup/

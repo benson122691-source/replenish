@@ -1,0 +1,167 @@
+{
+  "data_source": "m5",
+  "origins": [
+    "2016-02-28",
+    "2016-03-27",
+    "2016-04-24"
+  ],
+  "lead_time": 7,
+  "service_level": 0.95,
+  "cost_params": {
+    "holding_rate_per_year": 0.25,
+    "stockout_ratio": 0.4
+  },
+  "quantile": 0.8,
+  "bootstrap_vs_ma28": {
+    "seasonal_naive": {
+      "pct": 13.686934412556685,
+      "lo": 9.59224922369206,
+      "hi": 17.781885572177572
+    },
+    "tsb": {
+      "pct": -10.202422230011587,
+      "lo": -11.786896690550254,
+      "hi": -8.694353181291255
+    },
+    "lightgbm": {
+      "pct": -4.321620101320056,
+      "lo": -6.836013273723387,
+      "hi": -1.4747672078410372
+    },
+    "lightgbm_q": {
+      "pct": -32.12713068844876,
+      "lo": -35.37536189566856,
+      "hi": -29.14325520337759
+    }
+  },
+  "accuracy": {
+    "seasonal_naive": {
+      "rmse": 2.7874,
+      "mae": 1.3228,
+      "bias": -0.0593,
+      "rmsse": 0.9396
+    },
+    "moving_avg_28": {
+      "rmse": 2.2948,
+      "mae": 1.1318,
+      "bias": -0.0436,
+      "rmsse": 0.7256
+    },
+    "tsb": {
+      "rmse": 2.2838,
+      "mae": 1.1314,
+      "bias": -0.0126,
+      "rmsse": 0.7243
+    },
+    "lightgbm": {
+      "rmse": 2.2231,
+      "mae": 1.1355,
+      "bias": -0.0279,
+      "rmsse": 0.7256
+    },
+    "lightgbm_q": {
+      "rmse": 2.7113,
+      "mae": 1.5183,
+      "bias": 0.9076,
+      "rmsse": 0.8955
+    },
+    "oracle": {
+      "rmse": 0.0,
+      "mae": 0.0,
+      "bias": 0.0,
+      "rmsse": 0.0
+    }
+  },
+  "cost": {
+    "seasonal_naive": {
+      "total_cost": 19160.054,
+      "holding_cost": 1676.092,
+      "stockout_cost": 17483.963,
+      "stockout_units": 13246.0,
+      "fill_rate": 0.897,
+      "vs_ma28_pct": 13.687
+    },
+    "moving_avg_28": {
+      "total_cost": 16853.348,
+      "holding_cost": 1601.993,
+      "stockout_cost": 15251.355,
+      "stockout_units": 11721.0,
+      "fill_rate": 0.909,
+      "vs_ma28_pct": 0.0
+    },
+    "tsb": {
+      "total_cost": 15133.898,
+      "holding_cost": 1650.698,
+      "stockout_cost": 13483.2,
+      "stockout_units": 10516.0,
+      "fill_rate": 0.919,
+      "vs_ma28_pct": -10.202
+    },
+    "lightgbm": {
+      "total_cost": 16125.01,
+      "holding_cost": 1654.393,
+      "stockout_cost": 14470.617,
+      "stockout_units": 11128.667,
+      "fill_rate": 0.914,
+      "vs_ma28_pct": -4.322
+    },
+    "lightgbm_q": {
+      "total_cost": 11438.851,
+      "holding_cost": 2153.771,
+      "stockout_cost": 9285.08,
+      "stockout_units": 7101.0,
+      "fill_rate": 0.945,
+      "vs_ma28_pct": -32.127
+    },
+    "oracle": {
+      "total_cost": 1498.032,
+      "holding_cost": 1498.032,
+      "stockout_cost": 0.0,
+      "stockout_units": 0.0,
+      "fill_rate": 1.0,
+      "vs_ma28_pct": -91.111
+    }
+  },
+  "sensitivity": [
+    {
+      "stockout_ratio": 0.2,
+      "seasonal_naive": 10418.07,
+      "moving_avg_28": 9227.67,
+      "tsb": 8392.3,
+      "lightgbm": 8889.7,
+      "lightgbm_q": 6796.31,
+      "oracle": 1498.03,
+      "best_non_oracle": "lightgbm_q"
+    },
+    {
+      "stockout_ratio": 0.4,
+      "seasonal_naive": 19160.05,
+      "moving_avg_28": 16853.35,
+      "tsb": 15133.9,
+      "lightgbm": 16125.01,
+      "lightgbm_q": 11438.85,
+      "oracle": 1498.03,
+      "best_non_oracle": "lightgbm_q"
+    },
+    {
+      "stockout_ratio": 0.8,
+      "seasonal_naive": 36644.02,
+      "moving_avg_28": 32104.7,
+      "tsb": 28617.1,
+      "lightgbm": 30595.63,
+      "lightgbm_q": 20723.93,
+      "oracle": 1498.03,
+      "best_non_oracle": "lightgbm_q"
+    },
+    {
+      "stockout_ratio": 1.6,
+      "seasonal_naive": 71611.94,
+      "moving_avg_28": 62607.41,
+      "tsb": 55583.5,
+      "lightgbm": 59536.86,
+      "lightgbm_q": 39294.09,
+      "oracle": 1498.03,
+      "best_non_oracle": "lightgbm_q"
+    }
+  ]
+}

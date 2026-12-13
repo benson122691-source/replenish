@@ -5,20 +5,31 @@ answers the same routes from data embedded at build time, following replenishai/
   /series, /forecast, /replenish, /compare  -> computed from artifacts/ exactly like the API
   /chat                                     -> not available (needs the server and an LLM key)
 
-Usage: python scripts/build_static.py [repo_dir] [out_html]
-       defaults: repo_dir = this repo, out_html = site/index.html (git-ignored)
-Run scripts/run_experiment.py first so artifacts/ exists.
+Usage: python scripts/build_static.py [--artifacts DIR] [--real-results FILE] [--out FILE]
+  --artifacts     artifacts for the interactive demo. MUST be synthetic: the page embeds daily
+                  sales, and the M5 competition rules forbid redistributing them (default: artifacts/)
+  --real-results  results.json of a real-M5 run, shown as an extra card with aggregate numbers only
+                  (default: docs/results-m5-ca1.json, skipped if missing)
+  --out           output file (default: site/index.html, git-ignored)
 """
+import argparse
 import json
 import sys
 from pathlib import Path
 
 import pandas as pd
 
-repo = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
-out = Path(sys.argv[2]) if len(sys.argv) > 2 else repo / "site" / "index.html"
-art = repo / "artifacts"
+repo = Path(__file__).resolve().parents[1]
+ap = argparse.ArgumentParser()
+ap.add_argument("--artifacts", type=Path, default=repo / "artifacts")
+ap.add_argument("--real-results", type=Path, default=repo / "docs" / "results-m5-ca1.json")
+ap.add_argument("--out", type=Path, default=repo / "site" / "index.html")
+args = ap.parse_args()
+art, out = args.artifacts, args.out
 results = json.loads((art / "results.json").read_text(encoding="utf-8"))
+if results["data_source"] != "synthetic":
+    sys.exit(f"{art} holds '{results['data_source']}' results. The demo embeds daily sales, so build it from "
+             "synthetic artifacts (M5 rules forbid redistributing the data): pass --artifacts <synthetic dir>.")
 f = pd.read_csv(art / "holdout_forecasts.csv").sort_values(["id", "date"])
 stats = pd.read_csv(art / "series_stats.csv").set_index("id")
 
@@ -144,6 +155,12 @@ html = html.replace(
     "<title>ReplenishAI 補貨決策看板</title>\n"
     '<meta name="claude:search" content="需求預測與補貨決策看板的靜態網頁版：選門市和品項，看 28 天銷量預測，輸入庫存、交期、服務水準與最小訂購量，算出再訂購點與建議訂購量。下方用持有加缺貨成本比較季節性 naive、移動平均、TSB、LightGBM 等預測方法，並附 bootstrap 信賴區間。也能上傳自己的每日銷售 CSV，在瀏覽器內回測三種預測方法的成本並算出每個品項的建議訂購量。範例資料為 M5 格式的合成資料。">',
     1)
+if args.real_results.exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _real_card import real_card
+    real = json.loads(args.real_results.read_text(encoding="utf-8"))
+    html = html.replace('  <section class="card" id="own-data">',
+                        real_card(real) + '  <section class="card" id="own-data">', 1)
 assert html.count("async function api(") == 1
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(html, encoding="utf-8")

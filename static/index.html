@@ -646,6 +646,12 @@ function odAnalyze(parsed, { lead = 7, sl = 0.95, moq = 0, stockoutRatio = 0.4, 
            firstDay: Math.min(...keys.map((k) => parsed.series[k].start)), lastDay: parsed.lastDay };
 }
 
+// Excel on Traditional-Chinese Windows saves "CSV" as Big5 (code page 950): try UTF-8 strictly first.
+function odDecode(buf) {
+  try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), enc: "utf-8" }; }
+  catch { return { text: new TextDecoder("big5").decode(buf), enc: "big5" }; }
+}
+
 // Deterministic sample data (seeded), so "try it" works without a file.
 function odSampleCsv() {
   let seed = 20261214;
@@ -691,9 +697,12 @@ function odSampleCsv() {
     if (file.size > 50 * 1024 * 1024) { od$("od-out").innerHTML = `<div class="error-box">檔案超過 50 MB，請先只留需要的品項或期間。</div>`; return; }
     od$("od-out").innerHTML = `<div class="state">讀取中…</div>`;
     const r = new FileReader();
-    r.onload = () => loadText(String(r.result), `你的檔案：${file.name}`, false);
+    r.onload = () => {
+      const t = odDecode(r.result);
+      loadText(t.text, `你的檔案：${file.name}${t.enc === "big5" ? "（Big5 編碼，例如 Excel 存的 CSV）" : ""}`, false);
+    };
     r.onerror = () => { od$("od-out").innerHTML = `<div class="error-box">檔案讀不到，請再選一次。</div>`; };
-    r.readAsText(file, "utf-8");
+    r.readAsArrayBuffer(file);
   }
   od$("od-file").addEventListener("change", (e) => readFile(e.target.files[0]));
   const dz = od$("od-drop");

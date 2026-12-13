@@ -29,7 +29,8 @@
 | TC-23 | FR-11 | 助理的工具迴圈（以假 client 取代 Gemini，不連網） | 工具結果與 API 數字相同；錯誤輸入回傳給模型而非崩潰；平行呼叫同一則訊息回傳；安全封鎖、回合上限、整數參數修正；429/403/404 轉成「暫時無法使用」；無 key 時 `/chat` 503 | 通過（pytest `tests/test_assistant.py` 20 項，2026-11-14，改用 Gemini 後）；同檔也驗證 30 題評測集每個期望呼叫都能在資料上成功執行，以及評分器能抓出編造的數字 |
 | TC-24 | FR-11、M-4 | 30 題評測集（查詢 10、模擬 14、拒答/澄清 6）以真實 Gemini 執行 `scripts/eval_assistant.py` | 工具呼叫正確率 ≥ 80% | **未執行**：開發機沒有 Gemini API key。設定 `GEMINI_API_KEY` 後執行，結果自動寫入 `docs/assistant-eval.md` |
 | TC-25 | FR-10 | 靜態網頁版（`scripts/build_static.py`）的計算與 API 一致 | 相同輸入得到相同回應 | 通過（2026-12-14）：重跑 `run_experiment.py` 後建置；以 Node 執行頁面內的 `api()`，對 400 組隨機 `/replenish`（交期 1–28、服務水準 0.5–0.999、MOQ 0/5/12）、10 組 `/forecast`、`/series`、`/compare` 與 `replenishai/service.py` 比對，412 組 0 差異（容差 1.5e-4）；錯誤輸入回相同的 404/422 訊息；Playwright 開頁按「查詢」無 console 錯誤 |
-| TC-26 | FR-12 | 上傳自己的 CSV：頁面內的預測、σ、補貨模擬與 ROP 和 Python 一致 | 相同資料得到相同數字 | 通過（2026-12-14，`tests/test_own_data_js.py` 3 項）：以 Node 執行頁面內核心程式，40 條序列的三種預測、σ、每序列模擬成本、總成本、最佳方法、z 與 ROP 皆與 `baselines.py`/`simulate.py`/`policy.py` 相同（相對誤差 1e-9）。Playwright 實測：範例資料、中文欄名與 `/` 日期格式、壞日期列略過並提示、缺必要欄位時顯示錯誤、輸入庫存重算訂購量、切換方法、380px 寬無水平捲動、無 console 錯誤 |
+| TC-26 | FR-12 | 上傳自己的 CSV：頁面內的預測、σ、補貨模擬與 ROP 和 Python 一致 | 相同資料得到相同數字 | 通過（2026-12-14，`tests/test_own_data_js.py` 3 項）：以 Node 執行頁面內核心程式，40 條序列的三種預測、σ、每序列模擬成本、總成本、最佳方法、z 與 ROP 皆與 `baselines.py`/`simulate.py`/`policy.py` 相同（相對誤差 1e-9）。Playwright 實測：範例資料、中文欄名與 `/` 日期格式、壞日期列略過並提示、缺必要欄位時顯示錯誤、輸入庫存重算訂購量、切換方法、380px 寬無水平捲動、無 console 錯誤；2026-12-14 加入 Big5 解碼：台灣 Excel 存的 CSV（cp950）與 UTF-8 都能讀，以 Playwright 驗證；真實 M5 CA_1 的 3,049 品項 × 365 天（111 萬列，35 MB）上傳後 1.4 秒完成 |
+| TC-27 | M-1、M-2 | 真實 M5（CA_1，3,049 序列，3 個滾動原點）跑完整實驗 | 產生 `data_source: m5` 的結果且測試仍通過 | 通過（2026-12-14）：`run_experiment.py --stores CA_1` 727 秒、峰值記憶體約 4 GB；結果見 `docs/results.md` 與 `docs/results-m5-ca1.json`。以真實 artifacts 執行 pytest：69 通過、2 跳過（兩項只適用合成資料：合成標示、評測集的門市）；以合成資料：71 通過。補充檢查（300 品項）：服務水準 0.99 時點預測方法滿足率仍僅約 91%，分位數策略在持有成本相近下總成本低約 15% |
 
 ## 執行方式
 

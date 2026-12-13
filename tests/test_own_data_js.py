@@ -53,9 +53,7 @@ OPTS = {"lead": 7, "sl": 0.95, "moq": 0, "stockoutRatio": 0.4, "method": "auto"}
 
 @pytest.fixture(scope="module")
 def run(tmp_path_factory):
-    df = load_m5(RAW)
-    keep = sorted(df["id"].unique())[:40]
-    df = df[df["id"].isin(keep)].sort_values(["id", "date"])
+    df = load_m5(RAW, stores=["CA_1"], max_items=40).sort_values(["id", "date"])   # synthetic or real M5
     tmp = tmp_path_factory.mktemp("od")
     csv = tmp / "sales.csv"
     out = df.assign(date=df["date"].dt.strftime("%Y-%m-%d"))[["date", "id", "sales", "sell_price"]]
