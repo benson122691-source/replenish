@@ -8,3 +8,4 @@ data/*.parquet
 artifacts/
 .venv/
 _history/
+site/

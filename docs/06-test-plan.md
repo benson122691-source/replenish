@@ -28,6 +28,7 @@
 | TC-22 | NFR-6 | `docker compose up` 後可開頁面 | 成功 | 通過（2026-11-10，本機 Docker 29.9.2）：`docker compose build` 約 2 分鐘（映像 879MB），建置時跑實驗的成本數字與本機一致；`docker compose up` 後 `/`、`/series`、`/forecast`、`/compare`、`/replenish` 皆 200，錯誤輸入 422、未知品項 404，healthcheck 為 healthy；設 `PORT=9000` 時改聽 9000。頁面的瀏覽器操作見 TC-18。**注意**：2026-11-14 Dockerfile 改為固定版本 `requirements-runtime.txt`、非 root、HEALTHCHECK，修改後只在乾淨 venv 模擬建置步驟（通過），尚未重跑 `docker compose build`，部署前需重跑本案例。2026-11-14 加入 LLM SDK 後再模擬一次（之後 SDK 由 `anthropic` 換成 `google-genai`，需在 TC-22 重跑時一併確認）：`/health`、`/`、`/series`、`/compare` 200，無 key 時 `/chat` 503 |
 | TC-23 | FR-11 | 助理的工具迴圈（以假 client 取代 Gemini，不連網） | 工具結果與 API 數字相同；錯誤輸入回傳給模型而非崩潰；平行呼叫同一則訊息回傳；安全封鎖、回合上限、整數參數修正；429/403/404 轉成「暫時無法使用」；無 key 時 `/chat` 503 | 通過（pytest `tests/test_assistant.py` 20 項，2026-11-14，改用 Gemini 後）；同檔也驗證 30 題評測集每個期望呼叫都能在資料上成功執行，以及評分器能抓出編造的數字 |
 | TC-24 | FR-11、M-4 | 30 題評測集（查詢 10、模擬 14、拒答/澄清 6）以真實 Gemini 執行 `scripts/eval_assistant.py` | 工具呼叫正確率 ≥ 80% | **未執行**：開發機沒有 Gemini API key。設定 `GEMINI_API_KEY` 後執行，結果自動寫入 `docs/assistant-eval.md` |
+| TC-25 | FR-10 | 靜態網頁版（`scripts/build_static.py`）的計算與 API 一致 | 相同輸入得到相同回應 | 通過（2026-12-14）：重跑 `run_experiment.py` 後建置；以 Node 執行頁面內的 `api()`，對 400 組隨機 `/replenish`（交期 1–28、服務水準 0.5–0.999、MOQ 0/5/12）、10 組 `/forecast`、`/series`、`/compare` 與 `replenishai/service.py` 比對，412 組 0 差異（容差 1.5e-4）；錯誤輸入回相同的 404/422 訊息；Playwright 開頁按「查詢」無 console 錯誤 |
 
 ## 執行方式
 

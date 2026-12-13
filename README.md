@@ -2,6 +2,9 @@
 
 預測每個品項未來 28 天的銷量，把預測轉成「現在該補多少貨」，再用**持有成本＋缺貨成本**比較不同預測方法，用金額而不只是誤差來評估模型。
 
+**線上 Demo（靜態網頁版）**：https://claude.ai/artifact/RRP3YgF4KhXLqhRs6sUK2n
+看板的預測、補貨計算與成本比較都能操作，數字和 API 相同；LLM 助理需要後端，靜態版不提供。完整 API 請用 Docker 在本機執行（見下方）。
+
 > ⚠ **目前所有數字都來自合成資料（synthetic）**。資料欄位與 M5（Walmart）格式相同，但數字是程式產生的，**不代表真實零售表現**。API 每個回應和頁面都會標示 `data_source`。換成真實 M5 資料的方法見[下方說明](#換成真實-m5-資料)。
 
 ## 解決什麼問題
@@ -40,7 +43,7 @@ ReplenishAI 提供一頁看板：選擇門市與品項 → 看 28 天預測 → 
 | 2. 總成本優於移動平均基準 | 合成資料上達成（−19.6%）；真實 M5 未測 |
 | 3. API 本機與雲端可操作，p95 < 1 秒 | 本機與 Docker 可操作，本機 p95 ≈ 5 ms；雲端尚未部署 |
 | 4. LLM 工具呼叫正確率 ≥ 80% | 助理與 30 題評測集已完成；**尚未用真實模型跑評測**（需 API key），所以還不能宣稱達成 |
-| 5. Demo、Repo、測試紀錄 | Repo 與測試紀錄已有；Demo 網址或影片尚未完成 |
+| 5. Demo、Repo、測試紀錄 | Repo 與測試紀錄已有；靜態網頁版 Demo 已上線（API 版尚未部署），影片尚未完成 |
 
 ## 怎麼做的
 
@@ -81,6 +84,14 @@ docker compose up --build                 # 建置時會跑實驗；開 http://l
 容器會讀取環境變數 `PORT`（預設 8000），可以直接部署到 Railway 等平台，見 [docs/deploy-railway.md](docs/deploy-railway.md)。
 映像檔只安裝 `requirements-runtime.txt`（固定版本），以非 root 使用者執行，內建 `/health` 健康檢查。
 這版 Dockerfile 只在乾淨 venv 中模擬過建置步驟，部署前請先實際 `docker compose up --build` 一次。
+
+### 靜態網頁版
+
+```bash
+python scripts/build_static.py            # 先跑過 run_experiment.py；輸出 site/index.html
+```
+
+把看板和 `artifacts/` 的結果打包成一個 HTML 檔，不需要伺服器。頁面內的計算照 `replenishai/service.py`（ROP 公式、四捨五入、輸入範圍、錯誤訊息都相同），驗證方式見 [TC-25](docs/06-test-plan.md)。
 
 ### 測試
 
