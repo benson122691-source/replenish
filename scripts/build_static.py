@@ -142,7 +142,7 @@ html = html.replace("</main>", "</main>\n" + footer, 1)
 html = html.replace(
     "<title>ReplenishAI</title>",
     "<title>ReplenishAI 補貨決策看板</title>\n"
-    '<meta name="claude:search" content="需求預測與補貨決策看板的靜態網頁版：選門市和品項，看 28 天銷量預測，輸入庫存、交期、服務水準與最小訂購量，算出再訂購點與建議訂購量。下方用持有加缺貨成本比較季節性 naive、移動平均、TSB、LightGBM 等預測方法，並附 bootstrap 信賴區間。資料為 M5 格式的合成資料。">',
+    '<meta name="claude:search" content="需求預測與補貨決策看板的靜態網頁版：選門市和品項，看 28 天銷量預測，輸入庫存、交期、服務水準與最小訂購量，算出再訂購點與建議訂購量。下方用持有加缺貨成本比較季節性 naive、移動平均、TSB、LightGBM 等預測方法，並附 bootstrap 信賴區間。也能上傳自己的每日銷售 CSV，在瀏覽器內回測三種預測方法的成本並算出每個品項的建議訂購量。範例資料為 M5 格式的合成資料。">',
     1)
 assert html.count("async function api(") == 1
 out.parent.mkdir(parents=True, exist_ok=True)

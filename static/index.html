@@ -9,6 +9,8 @@
   FR-10 dashboard (M4). One static file, served by FastAPI at "/". It only CALLS the API:
   GET /series, GET /forecast, POST /replenish, GET /compare. No numbers are computed here
   except display formatting, so the page can never show results the API did not return.
+  Exception, FR-12 "用你自己的銷售資料": the second <script> computes forecasts, a backtest and
+  reorder points in the browser from a CSV the user picks; that data never leaves the page.
   UI states follow docs/05-sds.md section 4: initial / loading / success / input error / server error.
 -->
 <style>
@@ -71,6 +73,17 @@
   th { color: var(--muted); font-weight: 600; }
   tr.best td { background: var(--best); }
   .neg { color: var(--ok); }
+  h3 { font-size: 15px; margin: 18px 0 6px; }
+  .od-drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; margin: 10px 0; }
+  .od-drop.over { border-color: var(--accent); background: var(--best); }
+  .od-drop input[type=file] { width: auto; max-width: 100%; }
+  pre.od-tpl { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; overflow-x: auto; margin: 6px 0; }
+  .od-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+  .od-tools input[type=search] { width: auto; flex: 1 1 180px; }
+  .od-check { display: flex; gap: 6px; align-items: center; margin: 0; font-size: 14px; color: var(--text); }
+  .od-check input { width: auto; }
+  input.od-stock { width: 90px; padding: 4px 6px; text-align: right; }
+  button.linkish { background: none; border: 0; padding: 0; color: var(--accent); text-align: left; text-decoration: underline; }
   .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
 </style>
 </head>
@@ -79,6 +92,7 @@
   <h1>ReplenishAI 補貨決策助理</h1>
   <p class="sub">預測未來 28 天銷量 → 算出再訂購點與建議訂購量 → 用持有＋缺貨成本比較預測方法。</p>
   <div id="banner" class="banner" hidden></div>
+  <p class="note" style="margin:-6px 0 14px">下面是範例資料的展示。想用自己店裡的資料？<a href="#own-data">上傳 CSV 算補貨建議 ↓</a></p>
 
   <section class="card">
     <form id="form" novalidate>
@@ -108,6 +122,30 @@
   <section class="card">
     <h2>預測方法成本比較 <span id="cmp-tag"></span></h2>
     <div id="compare"><div class="state">載入中…</div></div>
+  </section>
+
+  <section class="card" id="own-data">
+    <h2>用你自己的銷售資料 <span class="tag">資料只在你的瀏覽器裡計算，不會上傳</span></h2>
+    <p class="note" style="margin-top:0">CSV 必填欄位：<strong>date</strong>（日期，如 2026-11-01）、<strong>item</strong>（品項）、<strong>sales</strong>（當天銷量）。選填：<strong>price</strong>（單價，用來算成本）、<strong>on_hand</strong>（目前庫存，取每個品項最新一筆）、<strong>store</strong>（門市）。欄名也可以用中文：日期、品項、銷量、單價、庫存、門市。同一天同品項有多列會相加，沒出現的日子當作賣 0 件。每個品項至少要 56 天資料。</p>
+    <pre class="od-tpl" id="od-template"></pre>
+    <button type="button" class="secondary" id="od-copy-template">複製範本</button>
+    <div class="od-drop" id="od-drop">
+      <label for="od-file" style="color:var(--text);font-size:15px">選擇 CSV 檔，或把檔案拖到這裡</label>
+      <input id="od-file" type="file" accept=".csv,.txt,.tsv,text/csv">
+      <div style="margin-top:10px"><button type="button" class="secondary" id="od-sample">沒有資料？先用範例試試</button></div>
+    </div>
+    <form id="od-params" novalidate onsubmit="return false">
+      <div class="row">
+        <div><label for="od-lead">交期 L（1–28 天）</label><input id="od-lead" type="number" inputmode="numeric" value="7" min="1" max="28" step="1"></div>
+        <div><label for="od-sl">服務水準（0.5–0.999）</label><input id="od-sl" type="number" inputmode="decimal" value="0.95" min="0.5" max="0.999" step="0.01"></div>
+        <div><label for="od-moq">最小訂購量 MOQ</label><input id="od-moq" type="number" inputmode="numeric" value="0" min="0" step="1"></div>
+        <div><label for="od-so">缺貨成本（× 單價）</label><input id="od-so" type="number" inputmode="decimal" value="0.4" min="0.05" max="10" step="0.1"></div>
+        <div><label for="od-method">預測方法</label><select id="od-method"><option value="auto">自動：回測成本最低</option><option value="seasonal_naive">季節性 naive</option><option value="moving_avg_28">28 天移動平均</option><option value="tsb">TSB</option></select></div>
+      </div>
+      <div class="field-err" id="od-params-err"></div>
+    </form>
+    <span id="od-source" hidden></span>
+    <div id="od-out" aria-live="polite"><div class="state">還沒有資料。選一個 CSV，或按「先用範例試試」。</div></div>
   </section>
 
   <section class="card">
@@ -379,6 +417,409 @@ async function askChat() {
   }
 }
 $("chat-form").addEventListener("submit", (ev) => { ev.preventDefault(); askChat(); });
+</script>
+<script>
+"use strict";
+// ================================================================ own data (FR-12)
+// Upload your own daily sales CSV; everything is computed in this page and nothing is uploaded.
+// The core below is a line-by-line port of replenishai/baselines.py (seasonal naive, 28-day moving
+// average, TSB), replenishai/simulate.py (lost-sales inventory replay, costs) and policy.py (ROP).
+// tests/test_own_data_js.py runs this core under Node and checks it against the Python code.
+// ---- own-data core start
+const OD_HORIZON = 28, OD_MIN_DAYS = 2 * 28, OD_SIGMA_WINDOW = 56;
+const OD_METHODS = { seasonal_naive: "季節性 naive（上週同日）", moving_avg_28: "28 天移動平均", tsb: "TSB（間歇需求）" };
+const OD_COLS = {
+  date: ["date", "日期", "day", "銷售日期"],
+  item: ["item", "item_id", "sku", "product", "品項", "商品", "品號", "料號", "品名"],
+  store: ["store", "store_id", "門市", "店", "分店"],
+  sales: ["sales", "qty", "quantity", "units", "demand", "銷量", "數量", "銷售量"],
+  price: ["price", "sell_price", "unit_price", "單價", "價格", "售價"],
+  on_hand: ["on_hand", "stock", "inventory", "庫存", "目前庫存"],
+};
+
+function odSplitLine(line, delim) {
+  const out = []; let cur = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { out.push(cur); cur = ""; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim());
+}
+
+function odParseDate(s) {
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(t);
+  if (d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return null;
+  return Math.round(t / 864e5);
+}
+const odDayStr = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+
+// CSV text -> { series: {key: {item, store, start, y[], price, on_hand}}, lastDay, warnings, rows }
+function odParseCsv(text) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/).filter((l) => l.trim() !== "");
+  if (lines.length < 2) throw new Error("檔案是空的，或只有標題列。");
+  const first = lines[0];
+  const delim = first.includes("\t") ? "\t" : first.split(";").length > first.split(",").length ? ";" : ",";
+  const head = odSplitLine(first, delim).map((h) => h.toLowerCase());
+  const col = {};
+  for (const [k, names] of Object.entries(OD_COLS)) col[k] = head.findIndex((h) => names.includes(h));
+  const missing = ["date", "item", "sales"].filter((k) => col[k] < 0);
+  if (missing.length) {
+    const label = { date: "日期（date）", item: "品項（item）", sales: "銷量（sales）" };
+    throw new Error(`找不到必要欄位：${missing.map((k) => label[k]).join("、")}。目前的標題列是「${odSplitLine(first, delim).join("、")}」。`);
+  }
+  const acc = {}; const bad = { date: 0, sales: 0, negative: 0 }; let rows = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const f = odSplitLine(lines[i], delim);
+    const day = odParseDate(f[col.date] || "");
+    if (day === null) { bad.date++; continue; }
+    const raw = (f[col.sales] || "").replace(/,/g, "");
+    const v = raw === "" ? NaN : Number(raw);
+    if (!Number.isFinite(v)) { bad.sales++; continue; }
+    if (v < 0) { bad.negative++; continue; }
+    const item = f[col.item] || "";
+    if (!item) { bad.sales++; continue; }
+    const store = col.store >= 0 ? (f[col.store] || "") : "";
+    const key = store ? `${item} @ ${store}` : item;
+    const s = acc[key] || (acc[key] = { item, store, days: new Map(), priceDay: -1, price: null, invDay: -1, on_hand: null });
+    s.days.set(day, (s.days.get(day) || 0) + v);          // several rows on one day are added up
+    if (col.price >= 0 && f[col.price] !== "" && f[col.price] !== undefined) {
+      const p = Number(String(f[col.price]).replace(/,/g, ""));
+      if (Number.isFinite(p) && p > 0 && day >= s.priceDay) { s.price = p; s.priceDay = day; }
+    }
+    if (col.on_hand >= 0 && f[col.on_hand] !== "" && f[col.on_hand] !== undefined) {
+      const h = Number(String(f[col.on_hand]).replace(/,/g, ""));
+      if (Number.isFinite(h) && h >= 0 && day >= s.invDay) { s.on_hand = h; s.invDay = day; }
+    }
+    rows++;
+  }
+  const keys = Object.keys(acc);
+  if (!keys.length) throw new Error("沒有任何一列可以讀：請確認日期是 2024-01-31 這種格式、銷量是數字。");
+  let lastDay = -Infinity;
+  for (const k of keys) for (const d of acc[k].days.keys()) lastDay = Math.max(lastDay, d);
+  const series = {};
+  for (const k of keys) {
+    const s = acc[k]; const start = Math.min(...s.days.keys());
+    const y = Array.from({ length: lastDay - start + 1 }, (_, i) => s.days.get(start + i) || 0);   // missing day = 0 sold
+    series[k] = { item: s.item, store: s.store, start, y, price: s.price, on_hand: s.on_hand };
+  }
+  const warnings = [];
+  if (bad.date) warnings.push(`${bad.date} 列日期無法辨識，已略過`);
+  if (bad.sales) warnings.push(`${bad.sales} 列銷量或品項空白／不是數字，已略過`);
+  if (bad.negative) warnings.push(`${bad.negative} 列銷量為負（退貨？），已略過`);
+  return { series, lastDay, warnings, rows, hasPrice: col.price >= 0, hasStock: col.on_hand >= 0, hasStore: col.store >= 0 };
+}
+
+// --- forecasts: y = training history (one value per day, oldest first); returns H daily forecasts
+function odSeasonalNaive(y, H = OD_HORIZON, period = 7) {
+  const n = y.length, last7 = y.slice(-period), fallback = last7.reduce((a, b) => a + b, 0) / last7.length;
+  return Array.from({ length: H }, (_, i) => {
+    const h = i + 1, k = Math.ceil(h / period), ref = n - 1 + h - period * k;
+    return ref >= 0 ? y[ref] : fallback;
+  });
+}
+function odMovingAvg(y, H = OD_HORIZON, w = 28) {
+  const t = y.slice(-w), m = t.reduce((a, b) => a + b, 0) / t.length;
+  return Array(H).fill(m);
+}
+function odTsb(y, H = OD_HORIZON, alpha = 0.1, beta = 0.1) {
+  const head = y.slice(0, 28);
+  let prob = head.length ? head.filter((v) => v > 0).length / head.length : 0;
+  const nz = y.find((v) => v > 0);
+  let size = nz === undefined ? 0 : nz;
+  for (const v of y) {
+    if (v > 0) size += size > 0 ? alpha * (v - size) : v - size;
+    prob += beta * ((v > 0 ? 1 : 0) - prob);
+  }
+  return Array(H).fill(prob * size);
+}
+const OD_FORECASTERS = { seasonal_naive: odSeasonalNaive, moving_avg_28: odMovingAvg, tsb: odTsb };
+
+function odSigma(y, w = OD_SIGMA_WINDOW) {           // population std (ddof=0) of the last w days
+  const t = y.slice(-w), m = t.reduce((a, b) => a + b, 0) / t.length;
+  return Math.sqrt(t.reduce((a, b) => a + (b - m) ** 2, 0) / t.length);
+}
+
+function odErf(x) {
+  const t = Math.abs(x);
+  if (t < 3) { let sum = t, term = t, n = 0; while (Math.abs(term) > 1e-16 * Math.abs(sum)) { n++; term *= -t * t / n; sum += term / (2 * n + 1); } return Math.sign(x) * 2 / Math.sqrt(Math.PI) * sum; }
+  let f = 0; for (let k = 60; k >= 1; k--) f = (k / 2) / (t + f);
+  return Math.sign(x) * (1 - Math.exp(-t * t) / Math.sqrt(Math.PI) / (t + f));
+}
+function odZ(p) {                                    // inverse normal CDF (Acklam + one Newton step)
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  let q, r, x;
+  if (p < 0.02425) { q = Math.sqrt(-2 * Math.log(p)); x = (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
+  else if (p <= 0.97575) { q = p - 0.5; r = q*q; x = (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1); }
+  else { q = Math.sqrt(-2 * Math.log(1 - p)); x = -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
+  const e = 0.5 * (1 + odErf(x / Math.SQRT2)) - p, u = e * Math.sqrt(2 * Math.PI) * Math.exp(x * x / 2);
+  return x - u / (1 + x * u / 2);
+}
+
+const odOrderQty = (position, target, moq) => {
+  const gap = target - position;
+  return gap <= 0 ? 0 : Math.max(moq, Math.ceil(gap));
+};
+
+// Same rules as simulate.simulate_series: daily review at end of day, order-up-to S over L+R days,
+// lost sales, holding cost on end-of-day stock, stockout cost per lost unit.
+function odSimulate(demand, forecast, sigma, price, { lead = 7, sl = 0.95, moq = 0, holdingRate = 0.25, stockoutRatio = 0.4, review = 1 } = {}) {
+  const z = odZ(sl), T = demand.length;
+  const f0 = forecast.slice(0, Math.max(lead, 1));
+  let onHand = Math.ceil(f0.reduce((a, b) => a + b, 0) / f0.length * lead);
+  const arrivals = new Array(T + lead + 2).fill(0);
+  const h = holdingRate / 365 * price, p = stockoutRatio * price;
+  let lost = 0, held = 0;
+  for (let t = 0; t < T; t++) {
+    onHand += Math.trunc(arrivals[t]);
+    const sold = Math.min(onHand, demand[t]);
+    lost += demand[t] - sold;
+    onHand -= sold;
+    held += h * onHand;
+    const win = forecast.slice(t + 1, t + 1 + lead + review);
+    if (!win.length) continue;
+    const mu = win.reduce((a, b) => a + b, 0) / win.length, H = lead + review;
+    const S = mu * H + z * sigma * Math.sqrt(H);
+    let position = onHand;
+    for (let j = t + 1; j < t + lead + 1; j++) position += arrivals[j];
+    const q = odOrderQty(position, S, moq);
+    if (q > 0) arrivals[t + lead] += q;
+  }
+  const total = demand.reduce((a, b) => a + b, 0);
+  return { stockout_units: lost, holding_cost: held, stockout_cost: lost * p, total_cost: held + lost * p,
+           fill_rate: total > 0 ? 1 - lost / total : 1, demand: total };
+}
+
+function odRmsse(train, test, pred) {
+  let sc = 0; for (let i = 1; i < train.length; i++) sc += (train[i] - train[i - 1]) ** 2;
+  sc /= Math.max(1, train.length - 1);
+  if (!(sc > 0)) return null;
+  const mse = test.reduce((a, v, i) => a + (pred[i] - v) ** 2, 0) / test.length;
+  return Math.sqrt(mse / sc);
+}
+
+// Backtest every series on its last 28 days, then forecast the next 28 days and recommend orders.
+function odAnalyze(parsed, { lead = 7, sl = 0.95, moq = 0, stockoutRatio = 0.4, method = "auto" } = {}) {
+  const keys = Object.keys(parsed.series).sort();
+  const usable = [], tooShort = [];
+  for (const k of keys) (parsed.series[k].y.length >= OD_MIN_DAYS ? usable : tooShort).push(k);
+  const bt = {}; for (const m of Object.keys(OD_FORECASTERS)) bt[m] = { total_cost: 0, holding_cost: 0, stockout_cost: 0, stockout_units: 0, demand: 0, rmsse: [] };
+  const perSeries = {};
+  for (const k of usable) {
+    const s = parsed.series[k], price = s.price || 1;
+    const train = s.y.slice(0, -OD_HORIZON), test = s.y.slice(-OD_HORIZON), sigma = odSigma(train);
+    perSeries[k] = {};
+    for (const [m, fn] of Object.entries(OD_FORECASTERS)) {
+      const pred = fn(train);
+      const r = odSimulate(test, pred, sigma, price, { lead, sl, moq, stockoutRatio });
+      perSeries[k][m] = r.total_cost;
+      for (const f of ["total_cost", "holding_cost", "stockout_cost", "stockout_units", "demand"]) bt[m][f] += r[f];
+      const e = odRmsse(train, test, pred); if (e !== null) bt[m].rmsse.push(e);
+    }
+  }
+  for (const m of Object.keys(bt)) {
+    const b = bt[m];
+    b.fill_rate = b.demand > 0 ? 1 - b.stockout_units / b.demand : 1;
+    b.rmsse = b.rmsse.length ? b.rmsse.reduce((x, y) => x + y, 0) / b.rmsse.length : null;
+  }
+  const base = bt.moving_avg_28.total_cost;
+  for (const m of Object.keys(bt)) bt[m].vs_ma28_pct = base > 0 ? (bt[m].total_cost / base - 1) * 100 : null;
+  const best = usable.length ? Object.keys(bt).reduce((a, b) => (bt[b].total_cost < bt[a].total_cost - 1e-9 ? b : a), "moving_avg_28") : "moving_avg_28";
+  const chosen = method === "auto" ? best : method;
+  const z = odZ(sl);
+  const recs = usable.map((k) => {
+    const s = parsed.series[k], pred = OD_FORECASTERS[chosen](s.y), sigma = odSigma(s.y);
+    const mu = pred.slice(0, lead).reduce((a, b) => a + b, 0) / lead;
+    const rop = mu * lead + z * sigma * Math.sqrt(lead);
+    return { key: k, item: s.item, store: s.store, mu, sigma, rop, safety: rop - mu * lead, pred, on_hand: s.on_hand, price: s.price };
+  });
+  return { usable, tooShort, backtest: bt, perSeries, best, chosen, recs, z, lead, sl, moq, stockoutRatio,
+           firstDay: Math.min(...keys.map((k) => parsed.series[k].start)), lastDay: parsed.lastDay };
+}
+
+// Deterministic sample data (seeded), so "try it" works without a file.
+function odSampleCsv() {
+  let seed = 20261214;
+  const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const pois = (l) => { const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= rnd(); } while (p > L); return k - 1; };
+  const items = [["牛奶 1L", 18, 1.0, 45], ["吐司", 9, 0.95, 38], ["雞蛋 10 入", 6, 1.0, 72], ["礦泉水 600ml", 30, 1.1, 20],
+                 ["洗衣精", 1.2, 1.0, 199], ["電池 AA", 0.6, 1.0, 129], ["冷凍水餃", 4, 1.05, 110], ["咖啡豆", 0.35, 1.0, 380]];
+  const weekly = [0.85, 0.9, 0.9, 0.95, 1.1, 1.3, 1.0];
+  const start = odParseDate("2025-11-01"), days = 400, lines = ["date,item,sales,price"];
+  for (const [name, base, trend, price] of items)
+    for (let i = 0; i < days; i++) {
+      const d = start + i, wd = new Date(d * 864e5).getUTCDay();
+      const lam = base * weekly[wd] * (1 + (trend - 1) * i / days) * (1 + 0.25 * Math.sin(2 * Math.PI * i / 365));
+      lines.push(`${odDayStr(d)},${name},${pois(lam)},${price}`);
+    }
+  return lines.join("\n");
+}
+// ---- own-data core end
+
+{
+  const st = { parsed: null, res: null, sample: false, sel: null, stock: {} };
+  const od$ = (id) => document.getElementById(id);
+  const TEMPLATE = "date,item,sales,price,on_hand\n2026-11-01,牛奶 1L,18,45,\n2026-11-02,牛奶 1L,21,45,\n2026-11-03,牛奶 1L,17,45,30";
+
+  od$("od-template").textContent = TEMPLATE;
+  od$("od-copy-template").onclick = async () => {
+    try { await navigator.clipboard.writeText(TEMPLATE); od$("od-copy-template").textContent = "已複製"; }
+    catch { od$("od-copy-template").textContent = "請手動選取複製"; }
+  };
+
+  function loadText(text, label, sample) {
+    try {
+      st.parsed = odParseCsv(text); st.sample = sample; st.stock = {}; st.sel = null;
+      od$("od-source").textContent = label;
+      run();
+    } catch (e) {
+      st.parsed = null; st.res = null;
+      od$("od-out").innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+    }
+  }
+  function readFile(file) {
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) { od$("od-out").innerHTML = `<div class="error-box">檔案超過 50 MB，請先只留需要的品項或期間。</div>`; return; }
+    od$("od-out").innerHTML = `<div class="state">讀取中…</div>`;
+    const r = new FileReader();
+    r.onload = () => loadText(String(r.result), `你的檔案：${file.name}`, false);
+    r.onerror = () => { od$("od-out").innerHTML = `<div class="error-box">檔案讀不到，請再選一次。</div>`; };
+    r.readAsText(file, "utf-8");
+  }
+  od$("od-file").addEventListener("change", (e) => readFile(e.target.files[0]));
+  const dz = od$("od-drop");
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); readFile(e.dataTransfer.files[0]); });
+  od$("od-sample").onclick = () => loadText(odSampleCsv(), "範例資料（程式產生的 8 個品項、400 天，不是真實銷售）", true);
+
+  function params() {
+    const n = (id) => Number(od$(id).value);
+    const lead = n("od-lead"), sl = n("od-sl"), moq = n("od-moq"), so = n("od-so");
+    const errs = [];
+    if (!Number.isInteger(lead) || lead < 1 || lead > 28) errs.push("交期需為 1–28 的整數");
+    if (!(sl >= 0.5 && sl <= 0.999)) errs.push("服務水準需介於 0.5–0.999");
+    if (!Number.isInteger(moq) || moq < 0) errs.push("MOQ 需為 0 以上的整數");
+    if (!(so > 0 && so <= 10)) errs.push("缺貨成本比例需介於 0–10");
+    return { lead, sl, moq, stockoutRatio: so, method: od$("od-method").value, errs };
+  }
+  for (const id of ["od-lead", "od-sl", "od-moq", "od-so", "od-method"]) od$(id).addEventListener("change", () => st.parsed && run());
+
+  function run() {
+    const p = params();
+    if (p.errs.length) { od$("od-params-err").textContent = p.errs.join("；"); return; }
+    od$("od-params-err").textContent = "";
+    st.res = odAnalyze(st.parsed, p);
+    render();
+  }
+
+  const orderFor = (r) => {
+    const h = st.stock[r.key] ?? r.on_hand;
+    return h === null || h === undefined || h === "" ? null : odOrderQty(Number(h), r.rop, st.res.moq);
+  };
+
+  function render() {
+    const P = st.parsed, R = st.res;
+    if (!R.usable.length) {
+      od$("od-out").innerHTML = `<div class="error-box">每個品項至少要有 ${OD_MIN_DAYS} 天的資料（${OD_HORIZON} 天回測＋${OD_HORIZON} 天訓練），目前沒有符合的品項。</div>`;
+      return;
+    }
+    const noPrice = R.recs.some((r) => !r.price);
+    const meta = [`${R.usable.length} 個品項`, `${odDayStr(R.firstDay)} ～ ${odDayStr(R.lastDay)}`, `${P.rows.toLocaleString("zh-TW")} 列`];
+    const warn = [...P.warnings];
+    if (R.tooShort.length) warn.push(`${R.tooShort.length} 個品項資料少於 ${OD_MIN_DAYS} 天，未納入：${R.tooShort.slice(0, 5).map(esc).join("、")}${R.tooShort.length > 5 ? "…" : ""}`);
+    if (noPrice) warn.push("部分或全部品項沒有單價：這些品項的成本以每件 1 元計，只能看相對大小");
+
+    const ms = Object.keys(OD_METHODS);
+    const btRows = ms.map((m) => {
+      const b = R.backtest[m], d = b.vs_ma28_pct;
+      return `<tr class="${m === R.best ? "best" : ""}"><td>${OD_METHODS[m]}${m === R.best ? "　<span class=\"tag\">成本最低</span>" : ""}</td>` +
+        `<td>${fmt(b.total_cost, 1)}</td><td>${fmt(b.holding_cost, 1)}</td><td>${fmt(b.stockout_cost, 1)}</td>` +
+        `<td>${fmt(b.fill_rate * 100, 1)}%</td><td>${b.rmsse === null ? "—" : fmt(b.rmsse, 3)}</td>` +
+        `<td class="${d < 0 ? "neg" : ""}">${m === "moving_avg_28" ? "基準" : (d > 0 ? "+" : "") + fmt(d, 1) + "%"}</td></tr>`;
+    }).join("");
+
+    od$("od-out").innerHTML =
+      `<p class="note" style="margin-top:0"><strong>${esc(od$("od-source").textContent)}</strong>　${meta.join("　・　")}</p>` +
+      (warn.length ? `<div class="banner" style="margin-bottom:12px">${warn.map(esc).join("<br>")}</div>` : "") +
+      `<h3>1. 回測：哪個方法最省錢</h3>` +
+      `<p class="note">把最後 ${OD_HORIZON} 天當考題：只用之前的資料預測，再用真實銷量模擬每天補貨（交期 ${R.lead} 天、服務水準 ${R.sl}），算出持有＋缺貨成本。</p>` +
+      `<div class="table-wrap"><table><thead><tr><th>方法</th><th>總成本</th><th>持有成本</th><th>缺貨成本</th><th>滿足率</th><th>RMSSE</th><th>vs 28 天移動平均</th></tr></thead><tbody>${btRows}</tbody></table></div>` +
+      `<p class="note">成本參數是假設值：持有成本＝單價 25%/年，缺貨成本＝單價 × ${R.stockoutRatio}。只有一次 ${OD_HORIZON} 天回測，品項少時差距可能只是運氣。LightGBM 需要後端伺服器，網頁版不提供。</p>` +
+      `<h3>2. 補貨建議（用「${OD_METHODS[R.chosen]}」預測接下來 ${OD_HORIZON} 天）</h3>` +
+      `<div class="od-tools"><input id="od-q" type="search" placeholder="搜尋品項" aria-label="搜尋品項">` +
+      `<label class="od-check"><input id="od-only" type="checkbox"> 只看需要訂貨的</label>` +
+      `<button type="button" class="secondary" id="od-copy">複製結果（CSV）</button><span id="od-copy-msg" class="note" style="margin:0"></span></div>` +
+      `<div class="table-wrap"><table id="od-table"><thead><tr><th>品項</th><th>日均預測 μ</th><th>σ</th><th>再訂購點</th><th>目前庫存</th><th>建議訂購</th></tr></thead><tbody></tbody></table></div>` +
+      `<p class="note">再訂購點 ROP = μ·L + z·σ·√L（z = ${fmt(R.z, 3)}）。庫存 ≤ 再訂購點時訂 max(MOQ, ⌈ROP − 庫存⌉)。在途量視為 0。在「目前庫存」輸入數字即可重算；點品項名稱看圖。</p>` +
+      `<div id="od-chart"></div>`;
+    od$("od-q").addEventListener("input", drawTable);
+    od$("od-only").addEventListener("change", drawTable);
+    od$("od-copy").onclick = copyCsv;
+    drawTable();
+    if (st.sel && R.recs.some((r) => r.key === st.sel)) drawItem(st.sel); else drawItem(R.recs[0].key);
+  }
+
+  function drawTable() {
+    const R = st.res, q = od$("od-q").value.trim().toLowerCase(), only = od$("od-only").checked;
+    let rows = R.recs.filter((r) => !q || r.key.toLowerCase().includes(q));
+    if (only) rows = rows.filter((r) => (orderFor(r) || 0) > 0);
+    const shown = rows.slice(0, 300);
+    od$("od-table").tBodies[0].innerHTML = shown.map((r) => {
+      const o = orderFor(r), h = st.stock[r.key] ?? r.on_hand ?? "";
+      return `<tr><td><button type="button" class="linkish" data-k="${esc(r.key)}">${esc(r.key)}</button></td>` +
+        `<td>${fmt(r.mu, 2)}</td><td>${fmt(r.sigma, 2)}</td><td>${fmt(r.rop, 1)}</td>` +
+        `<td><input class="od-stock" type="number" inputmode="numeric" min="0" step="1" value="${esc(h)}" data-k="${esc(r.key)}" aria-label="${esc(r.key)} 目前庫存" placeholder="輸入"></td>` +
+        `<td><strong>${o === null ? "—" : o > 0 ? `訂 ${o.toLocaleString("zh-TW")}` : "不用訂"}</strong></td></tr>`;
+    }).join("") + (rows.length > shown.length ? `<tr><td colspan="6" class="note">只顯示前 300 筆，共 ${rows.length} 筆；請用搜尋縮小範圍。複製結果會包含全部。</td></tr>` : "")
+      + (rows.length ? "" : `<tr><td colspan="6" class="note">沒有符合的品項。</td></tr>`);
+    for (const b of od$("od-table").querySelectorAll("button[data-k]")) b.onclick = () => drawItem(b.dataset.k);
+    for (const inp of od$("od-table").querySelectorAll("input.od-stock")) inp.onchange = () => {
+      const v = inp.value.trim(); st.stock[inp.dataset.k] = v === "" ? null : Math.max(0, Math.floor(Number(v)));
+      drawTable(); if (st.sel === inp.dataset.k) drawItem(st.sel);
+    };
+  }
+
+  function drawItem(key) {
+    st.sel = key;
+    const R = st.res, s = st.parsed.series[key], r = R.recs.find((x) => x.key === key);
+    const hist = s.y.slice(-56), W = 640, H = 240, m = { l: 40, r: 12, t: 12, b: 30 };
+    const n = hist.length + r.pred.length, maxY = Math.max(1, ...hist, ...r.pred) * 1.1;
+    const x = (i) => m.l + (i * (W - m.l - m.r)) / (n - 1), y = (v) => H - m.b - (v / maxY) * (H - m.t - m.b);
+    const line = (arr, off) => arr.map((v, i) => `${i ? "L" : "M"}${x(i + off).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    const startDay = R.lastDay - hist.length + 1;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(key)} 最近 56 天銷量與未來 28 天預測">`;
+    for (const t of [0, .5, 1].map((k) => k * maxY)) svg += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${m.l - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(t, 1)}</text>`;
+    svg += `<line x1="${x(hist.length - 0.5)}" x2="${x(hist.length - 0.5)}" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
+    for (let i = 0; i < n; i += 14) svg += `<text x="${x(i)}" y="${H - 9}" text-anchor="middle" font-size="11" fill="var(--muted)">${odDayStr(startDay + i).slice(5)}</text>`;
+    svg += `<path d="${line(hist, 0)}" fill="none" stroke="var(--actual)" stroke-width="1.5"/>`;
+    svg += `<path d="${line(r.pred, hist.length)}" fill="none" stroke="var(--accent)" stroke-width="2.5"/></svg>`;
+    const o = orderFor(r);
+    od$("od-chart").innerHTML = `<h3>${esc(key)}</h3>` + svg +
+      `<div class="legend"><span><span class="sw" style="background:var(--actual)"></span>最近 56 天實際銷量</span><span><span class="sw" style="background:var(--accent)"></span>未來 ${OD_HORIZON} 天預測（${OD_METHODS[R.chosen]}）</span></div>` +
+      `<p class="note">日均預測 ${fmt(r.mu, 2)}、σ ${fmt(r.sigma, 2)}、安全庫存 ${fmt(r.safety, 1)}、再訂購點 ${fmt(r.rop, 1)}` +
+      (o === null ? "；輸入目前庫存後會算出建議訂購量。" : `；目前庫存 ${esc(st.stock[key] ?? r.on_hand)} → ${o > 0 ? `建議訂 ${o} 件` : "暫不需訂貨"}。`) + `</p>`;
+  }
+
+  async function copyCsv() {
+    const R = st.res, q = (s) => /[",\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s;
+    const lines = ["item,store,method,mu_daily,sigma,reorder_point,safety_stock,on_hand,order_qty"].concat(R.recs.map((r) => {
+      const h = st.stock[r.key] ?? r.on_hand, o = orderFor(r);
+      return [q(r.item), q(r.store), R.chosen, r.mu.toFixed(3), r.sigma.toFixed(3), r.rop.toFixed(2), r.safety.toFixed(2), h ?? "", o ?? ""].join(",");
+    }));
+    try { await navigator.clipboard.writeText(lines.join("\n")); od$("od-copy-msg").textContent = `已複製 ${R.recs.length} 列，可貼到 Excel`; }
+    catch { od$("od-copy-msg").textContent = "瀏覽器不允許複製"; }
+  }
+}
 </script>
 </body>
 </html>
